@@ -159,6 +159,19 @@ def run_automation(authorization: str | None = Header(default=None)):
     return {'processed':processed,'reconciliation':reconciliation}
 
 
+class TestEmail(BaseModel):
+    to: EmailStr
+
+
+@app.post("/internal/test-email")
+def test_email(payload: TestEmail, x_test_token: str | None = Header(default=None)):
+    expected = os.getenv("TEST_EMAIL_TOKEN")
+    if not expected or not secrets.compare_digest((x_test_token or "").encode(), expected.encode()):
+        raise HTTPException(401, "Unauthorized")
+    failure = mailer.send_test(str(payload.to))
+    return {"sent": failure is None, "reason": failure}
+
+
 @app.get("/", response_class=HTMLResponse)
 def landing_page():
     return HTMLResponse(LANDING_HTML)

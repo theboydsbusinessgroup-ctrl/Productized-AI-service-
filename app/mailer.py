@@ -23,8 +23,15 @@ def base_url() -> str:
 
 
 def _send(to_email: str, subject: str, text: str) -> bool:
-    if not configured() or not to_email:
-        return False
+    return _deliver(to_email, subject, text) is None
+
+
+def _deliver(to_email: str, subject: str, text: str) -> str | None:
+    """Send one message; return None on success or a short failure reason."""
+    if not configured():
+        return "not_configured"
+    if not to_email:
+        return "no_recipient"
     sender = os.getenv("MAIL_FROM") or os.getenv("SMTP_USERNAME")
     message = EmailMessage()
     message["From"] = formataddr((os.getenv("MAIL_FROM_NAME", "30-Day Social Content Pack"), sender))
@@ -48,9 +55,11 @@ def _send(to_email: str, subject: str, text: str) -> bool:
                 smtp.starttls(context=context)
                 smtp.login(os.environ["SMTP_USERNAME"], os.environ["SMTP_PASSWORD"])
                 smtp.send_message(message)
-    except (OSError, smtplib.SMTPException):
-        return False
-    return True
+    except smtplib.SMTPAuthenticationError:
+        return "smtp_auth_failed"
+    except (OSError, smtplib.SMTPException) as exc:
+        return "smtp_error:" + type(exc).__name__
+    return None
 
 
 def send_payment_confirmed(to_email: str, session_id: str) -> bool:
@@ -77,4 +86,13 @@ def send_delivery_ready(to_email: str, order_id: str, token: str) -> bool:
         "Review each post for current prices, offers and local rules before you publish.\n\n"
         "Keep this email. The link is private to your order and works any time.\n\n"
         "Questions? Just reply to this email.\n",
+    )
+
+
+def send_test(to_email: str) -> str | None:
+    return _deliver(
+        to_email,
+        "Test: 30-Day Social Content Pack email",
+        "This is a test of the buyer emails for the 30-Day Social Content Pack.\n\n"
+        f"Links in real emails point to {base_url()}.\n",
     )

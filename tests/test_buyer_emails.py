@@ -48,3 +48,11 @@ def test_mail_failure_never_blocks_delivery(monkeypatch):
     store.enqueue_fulfillment('ord_x', {'business_name': 'Acme', 'industry': 'plumbing'})
     assert process_fulfillment(store) is True
     assert store.get_order('ord_x')['state'] == 'DELIVERY_READY'
+
+
+def test_test_email_endpoint_requires_token(monkeypatch):
+    monkeypatch.setenv('TEST_EMAIL_TOKEN', 'tok')
+    assert client.post('/internal/test-email', json={'to': 'a@example.com'}).status_code == 401
+    monkeypatch.setattr(mailer, 'send_test', lambda to: None)
+    r = client.post('/internal/test-email', json={'to': 'a@example.com'}, headers={'x-test-token': 'tok'})
+    assert r.json() == {'sent': True, 'reason': None}
