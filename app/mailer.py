@@ -6,6 +6,7 @@ only when SMTP settings are present (for example a Gmail app password).
 """
 import os
 import smtplib
+import html
 import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
@@ -37,10 +38,10 @@ def _deliver(to_email: str, subject: str, text: str) -> str | None:
     message["From"] = formataddr((os.getenv("MAIL_FROM_NAME", "30-Day Social Content Pack"), sender))
     message["To"] = to_email
     message["Subject"] = subject
-    message["Message-ID"] = make_msgid()
-    if os.getenv("MAIL_REPLY_TO"):
-        message["Reply-To"] = os.getenv("MAIL_REPLY_TO")
+    message["Message-ID"] = make_msgid(domain=sender.split("@")[-1])
+    message["Reply-To"] = os.getenv("MAIL_REPLY_TO") or sender
     message.set_content(text)
+    message.add_alternative(_as_html(text), subtype="html")
 
     host = os.environ["SMTP_HOST"]
     port = int(os.getenv("SMTP_PORT", "587"))
@@ -60,6 +61,17 @@ def _deliver(to_email: str, subject: str, text: str) -> str | None:
     except (OSError, smtplib.SMTPException) as exc:
         return "smtp_error:" + type(exc).__name__
     return None
+
+
+def _as_html(text: str) -> str:
+    parts = []
+    for block in text.strip().split("\n\n"):
+        line = html.escape(block.strip()).replace("\n", "<br>")
+        if line.startswith("http"):
+            line = f'<a href="{line}">{line}</a>'
+        parts.append(f"<p>{line}</p>")
+    return ('<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#15223a">'
+            + "".join(parts) + "</div>")
 
 
 def send_payment_confirmed(to_email: str, session_id: str) -> bool:

@@ -56,3 +56,8 @@ def test_test_email_endpoint_requires_token(monkeypatch):
     monkeypatch.setattr(mailer, 'send_test', lambda to: None)
     r = client.post('/internal/test-email', json={'to': 'a@example.com'}, headers={'x-test-token': 'tok'})
     assert r.json() == {'sent': True, 'reason': None}
+
+
+def test_html_part_links_urls():
+    out = mailer._as_html("Hello there.\n\nhttps://example.com/x?a=1&b=2\n\nBye")
+    assert '<a href="https://example.com/x?a=1&amp;b=2">' in out and out.count('<p>') == 3
