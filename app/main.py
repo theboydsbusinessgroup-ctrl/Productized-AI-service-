@@ -91,7 +91,7 @@ const form=document.getElementById('form');
 const dl=document.getElementById('download');
 const value=id=>document.getElementById(id).value;
 const lines=id=>value(id).split(/\n|,/).map(x=>x.trim()).filter(Boolean);
-function showDownload(url){document.getElementById('payment-heading').textContent='Payment confirmed';form.style.display='none';statusEl.className='ok';statusEl.textContent='Your content pack is ready. Check your email for a copy of this link.';dl.href=url;dl.style.display='block'}
+function showDownload(url){document.getElementById('payment-heading').textContent='Payment confirmed';form.style.display='none';statusEl.className='ok';statusEl.textContent='Your content pack is ready. We also emailed you this link. If you don't see it, check your spam folder.';dl.href=url;dl.style.display='block'}
 async function poll(){
   if(!sid){statusEl.className='error';statusEl.textContent='Missing checkout session. Please contact support.';return;}
   try{
