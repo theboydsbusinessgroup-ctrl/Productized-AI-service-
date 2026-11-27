@@ -14,8 +14,9 @@ from app.reconciliation import reconcile_stripe
 from app.store import get_store
 from app.stripe_security import construct_verified_event
 from app.consultations import router as consultation_router
+from app import mailer
 
-app = FastAPI(title="Productized AI Service Engine", version="0.8.0")
+app = FastAPI(title="Productized AI Service Engine", version="0.9.0")
 app.include_router(consultation_router)
 
 
@@ -90,7 +91,7 @@ const form=document.getElementById('form');
 const dl=document.getElementById('download');
 const value=id=>document.getElementById(id).value;
 const lines=id=>value(id).split(/\n|,/).map(x=>x.trim()).filter(Boolean);
-function showDownload(url){document.getElementById('payment-heading').textContent='Payment confirmed';form.style.display='none';statusEl.className='ok';statusEl.textContent='Your content pack is ready.';dl.href=url;dl.style.display='block'}
+function showDownload(url){document.getElementById('payment-heading').textContent='Payment confirmed';form.style.display='none';statusEl.className='ok';statusEl.textContent='Your content pack is ready. Check your email for a copy of this link.';dl.href=url;dl.style.display='block'}
 async function poll(){
   if(!sid){statusEl.className='error';statusEl.textContent='Missing checkout session. Please contact support.';return;}
   try{
@@ -185,12 +186,13 @@ def health():
     return {
         "status": "ok",
         "service": "productized-ai-service-engine",
-        "version": "0.8.0",
+        "version": "0.9.0",
         "payment_gate": all(config.values()) and database_reachable,
         "payment_configuration": config,
         "persistent_store": config["DATABASE_URL"],
         "database_reachable": database_reachable,
         "instant_fulfillment": True,
+        "buyer_email_configured": mailer.configured(),
     }
 
 
@@ -273,6 +275,12 @@ async def stripe_webhook(request: Request):
 
     try:
         get_store().log_event("paid", order_id=order_id, metadata={"stripe_session_id": session_id})
+    except Exception:
+        pass
+    buyer_email = (session.get("customer_details") or {}).get("email") or order.get("customer_email")
+    try:
+        sent = mailer.send_payment_confirmed(buyer_email, session_id)
+        get_store().log_event("payment_email_sent" if sent else "payment_email_skipped", order_id=order_id)
     except Exception:
         pass
     return {"received": True, "order_id": order_id, "state": "PAID"}
