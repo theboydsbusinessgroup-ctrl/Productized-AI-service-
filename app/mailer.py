@@ -101,6 +101,59 @@ def send_delivery_ready(to_email: str, order_id: str, token: str) -> bool:
     )
 
 
+def owner_email() -> str:
+    """Where owner alerts go: OWNER_ALERT_EMAIL, else the sending mailbox itself."""
+    return os.getenv("OWNER_ALERT_EMAIL") or os.getenv("SMTP_USERNAME") or ""
+
+
+def _dollars(cents) -> str:
+    return f"${cents / 100:.2f}" if isinstance(cents, int) else "an unknown amount"
+
+
+def _stripe_payment_url(payment_intent: str | None, livemode) -> str:
+    mode = "" if livemode is not False else "test/"
+    if payment_intent:
+        return f"https://dashboard.stripe.com/{mode}payments/{payment_intent}"
+    return f"https://dashboard.stripe.com/{mode}payments"
+
+
+UNMATCHED_REASONS = {
+    "missing_client_reference_id": "The buyer paid through the Stripe link directly instead of starting on your site, so no order was attached.",
+    "unknown_order": "The payment named an order the app does not have.",
+    "order_already_paid": "That order was already paid by an earlier checkout, so this looks like a second charge for the same order.",
+    "unexpected_amount": "The amount paid did not match $49. Check the Stripe link for promo codes, tax or quantity changes.",
+    "unexpected_currency": "The payment was not in US dollars.",
+    "unexpected_checkout_mode": "The checkout was not a one-time payment.",
+}
+
+
+def send_owner_sale(order_id: str, buyer_email: str | None, amount_cents, livemode) -> bool:
+    label = "New sale" if livemode is not False else "Test sale"
+    return _send(
+        owner_email(),
+        f"{label}: {_dollars(amount_cents)} 30-Day Social Content Pack",
+        f"{label} on the 30-Day Social Content Pack.\n\n"
+        f"Amount: {_dollars(amount_cents)}\nBuyer: {buyer_email or 'not provided'}\nOrder: {order_id}\n\n"
+        "The buyer has been sent their intake link. The pack is delivered automatically once they fill it in.\n",
+    )
+
+
+def send_owner_unmatched_payment(details: dict, buyer_email: str | None) -> bool:
+    reason = UNMATCHED_REASONS.get(details.get("reason"), "The app could not match this payment to an order.")
+    return _send(
+        owner_email(),
+        f"Action needed: {_dollars(details.get('amount_total'))} payment was not delivered",
+        "A buyer paid for the 30-Day Social Content Pack, but the app did not deliver it.\n\n"
+        f"Why: {reason}\n\n"
+        f"Buyer: {buyer_email or 'not provided'}\n"
+        f"Amount: {_dollars(details.get('amount_total'))} {str(details.get('currency') or '').upper()}\n"
+        f"Order reference: {details.get('client_reference_id') or 'none'}\n"
+        f"Stripe checkout: {details.get('stripe_session_id') or 'unknown'}\n\n"
+        "What to do: reply to the buyer and either send their pack by hand or refund them in Stripe.\n\n"
+        f"{_stripe_payment_url(details.get('payment_intent'), details.get('livemode'))}\n",
+    )
+
+
 def send_test(to_email: str) -> str | None:
     return _deliver(
         to_email,

@@ -269,8 +269,10 @@ def test_checkout_to_download_with_postgres_and_simulated_signed_webhook(checkou
         events = connection.execute("""select event_type, count(*)::int as count
             from public.productized_ai_funnel_events where order_id=%s
             group by event_type""", (order_id,)).fetchall()
+        # SMTP is not configured in tests, so both buyer emails are logged as skipped.
         assert {row["event_type"]: row["count"] for row in events} == {
             "checkout_started": 1, "paid": 1, "delivery_ready": 1,
+            "payment_email_skipped": 1, "delivery_email_skipped": 1,
         }
 
     summary = durable_store.operations_summary()
