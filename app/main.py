@@ -286,9 +286,47 @@ def _flag_unmatched_payment(session: dict, reason: str, order: dict | None = Non
     return {"received": True, "ignored": True, "reason": reason, "owner_alerted": True}
 
 
+def _record_refund_event(event):
+    """Count refunds only for charges this product sold (matched by payment intent)."""
+    charge = event.get("data", {}).get("object", {}) or {}
+    intent = charge.get("payment_intent")
+    if not intent:
+        return {"received": True, "ignored": True, "reason": "missing_payment_intent"}
+    try:
+        if not get_store().is_known_payment_intent(intent):
+            return {"received": True, "ignored": True, "reason": "not_this_product"}
+        get_store().record_refund(intent, charge.get("id"), int(charge.get("amount_refunded") or 0), event.get("id"))
+    except Exception:
+        raise HTTPException(503, "Refund storage unavailable; retry the event")
+    return {"received": True, "refund_recorded": True}
+
+
+class RefundRecord(BaseModel):
+    payment_intent: str = Field(min_length=5)
+    charge: str = Field(min_length=5)
+    amount_refunded_cents: int = Field(ge=0)
+    refund_id: str = Field(min_length=5)
+
+
+@app.post("/internal/refund-record")
+def refund_record(payload: RefundRecord, x_test_token: str | None = Header(default=None)):
+    """Owner-operated backfill for refunds issued before refund events were enabled."""
+    expected = os.getenv("TEST_EMAIL_TOKEN")
+    if not expected or not secrets.compare_digest((x_test_token or "").encode(), expected.encode()):
+        raise HTTPException(401, "Unauthorized")
+    try:
+        get_store().record_refund(payload.payment_intent, payload.charge, payload.amount_refunded_cents,
+                                  "backfill:" + payload.refund_id)
+    except Exception:
+        raise HTTPException(503, "Refund storage unavailable")
+    return {"recorded": True}
+
+
 @app.post("/webhooks/stripe")
 async def stripe_webhook(request: Request):
     event = construct_verified_event(await request.body(), request.headers.get("stripe-signature"))
+    if event.get("type") == "charge.refunded":
+        return _record_refund_event(event)
     if event.get("type") not in {"checkout.session.completed", "checkout.session.async_payment_succeeded"}:
         return {"received": True, "ignored": True}
 
@@ -351,7 +389,8 @@ async def stripe_webhook(request: Request):
         raise HTTPException(409, "Order payment state changed; retry the event")
 
     try:
-        get_store().log_event("paid", order_id=order_id, metadata={"stripe_session_id": session_id})
+        get_store().log_event("paid", order_id=order_id, metadata={"stripe_session_id": session_id,
+                              "payment_intent": session.get("payment_intent")})
     except Exception:
         pass
     buyer_email = (session.get("customer_details") or {}).get("email") or order.get("customer_email")

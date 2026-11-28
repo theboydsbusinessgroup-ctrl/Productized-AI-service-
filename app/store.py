@@ -101,17 +101,37 @@ class PostgresOrderStore:
                 error_code=%s,lease_token=null,lease_until=null where order_id=%s and lease_token=%s""",
                 ('PENDING' if retryable and job['attempts']<5 else 'FAILED','transient_storage' if retryable else 'generation_or_state_error',job['order_id'],job['lease_token']))
 
+    def is_known_payment_intent(self,payment_intent:str)->bool:
+        with self._connect() as conn:
+            return conn.execute("""select 1 from public.productized_ai_funnel_events
+                where event_type='paid' and metadata->>'payment_intent'=%s limit 1""",(payment_intent,)).fetchone() is not None
+
+    def record_refund(self,payment_intent:str,charge:str|None,amount_refunded_cents:int,event_id:str|None):
+        with self._connect() as conn:
+            if event_id and conn.execute("""select 1 from public.productized_ai_funnel_events
+                where event_type='refund' and metadata->>'event_id'=%s""",(event_id,)).fetchone():
+                return False
+            conn.execute("insert into public.productized_ai_funnel_events(event_type,metadata) values ('refund',%s::jsonb)",
+                (psycopg.types.json.Jsonb({'payment_intent':payment_intent,'charge':charge,
+                 'amount_refunded_cents':amount_refunded_cents,'event_id':event_id}),))
+            return True
+
     def operations_summary(self):
         with self._connect() as conn:
             receipts=conn.execute('''select count(distinct session_id) filter(where livemode is true)::int as live_captures,
                 coalesce(sum(amount_cents) filter(where livemode is true),0)::bigint as gross_cents,
                 count(*) filter(where livemode is null)::int as unknown_mode_receipts
                 from (select distinct on(session_id) * from public.productized_ai_payment_receipts order by session_id,received_at) r''').fetchone()
+            refunds=conn.execute("""select coalesce(sum(amt),0)::bigint as refund_cents, count(*)::int as refunded_charges from (
+                select max((metadata->>'amount_refunded_cents')::bigint) as amt from public.productized_ai_funnel_events
+                where event_type='refund' group by metadata->>'payment_intent') r""").fetchone()
             jobs=conn.execute('select state,count(*)::int as count from public.productized_ai_fulfillment_jobs group by state').fetchall()
             reconciliation=conn.execute("select observed_at,summary from public.productized_ai_reconciliations where provider='stripe'").fetchone()
             return {'status':'webhook_receipts_only','scope':'productized_ai','currency':'usd',
                 'gross_revenue':float(receipts['gross_cents'])/100,'live_captures':receipts['live_captures'],
-                'unknown_mode_receipts':receipts['unknown_mode_receipts'],'refunds':None,'fees':None,'contribution':None,
+                'unknown_mode_receipts':receipts['unknown_mode_receipts'],
+                'refunds':float(refunds['refund_cents'])/100,'refunded_charges':refunds['refunded_charges'],
+                'net_revenue':float(receipts['gross_cents']-refunds['refund_cents'])/100,'fees':None,'contribution':None,
                 'settlement_verified':False,'coverage_since':'2026-10-03T06:47:25Z',
                 'jobs':{r['state']:r['count'] for r in jobs},
                 'reconciliation':dict(reconciliation) if reconciliation else None,
